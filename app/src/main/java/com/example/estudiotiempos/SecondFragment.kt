@@ -83,7 +83,7 @@ class SecondFragment : Fragment() {
     }
 
     private fun guardarRelevamiento(sector: String, operacion: String, codigo: String, pieza: String, fecha: String, puesto: String, operario: String, experiencia: String, analista: String, cantidadOperarios: String) {
-        val fileName = "relevamiento_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
+        val fileName = "relev_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
         val file = File(requireContext().filesDir, fileName)
 
         val xmlContent = StringBuilder()

@@ -178,7 +178,7 @@ class ThirdFragment : Fragment() {
         val experiencia = arguments?.getString("experiencia") ?: ""
         val analista = arguments?.getString("analista") ?: ""
 
-        val fileName = "relevamiento_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
+        val fileName = "relev_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
         val file = File(requireContext().filesDir, fileName)
 
         val xmlContent = StringBuilder()
@@ -247,7 +247,7 @@ class ThirdFragment : Fragment() {
         val pieza = arguments?.getString("pieza") ?: ""
         val fecha = arguments?.getString("fecha") ?: ""
         
-        val fileName = "relevamiento_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
+        val fileName = "relev_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
         val file = File(requireContext().filesDir, fileName)
         
         if (!file.exists()) return
@@ -330,7 +330,8 @@ class ThirdFragment : Fragment() {
                 val elapsedMillis = SystemClock.elapsedRealtime() - chronometer.base
                 val seconds = (elapsedMillis / 1000) % 60
                 val minutes = (elapsedMillis / (1000 * 60)) % 60
-                val timeFormatted = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+                val hours = (elapsedMillis / (1000 * 60 * 60))
+                val timeFormatted = String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
                 addCicloButton(containerCiclos, btnNuevoCiclo, timeFormatted)
                 dialog.dismiss()
 
@@ -358,7 +359,8 @@ class ThirdFragment : Fragment() {
                 val elapsedMillis = SystemClock.elapsedRealtime() - chronometer.base
                 val seconds = (elapsedMillis / 1000) % 60
                 val minutes = (elapsedMillis / (1000 * 60)) % 60
-                val timeFormatted = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+                val hours = (elapsedMillis / (1000 * 60 * 60))
+                val timeFormatted = String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
                 addCicloButton(containerCiclos, btnNuevoCiclo, timeFormatted)
                 dialog.dismiss()
                 // No inicia el siguiente, simplemente vuelve a la pantalla

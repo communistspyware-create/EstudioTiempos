@@ -21,6 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
+import android.widget.CheckBox
+import android.widget.Toast
 import com.google.android.material.textfield.TextInputEditText
 import java.io.File
 import java.io.FileInputStream
@@ -29,6 +31,13 @@ import javax.xml.transform.OutputKeys
 import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import jcifs.context.BaseContext
+import jcifs.config.PropertyConfiguration
+import jcifs.smb.NtlmPasswordAuthenticator
+import jcifs.smb.SmbFile
+import java.util.Properties
 
 /**
  * A simple [Fragment] subclass as the default destination in the navigation.
@@ -60,10 +69,6 @@ class FirstFragment : Fragment() {
 
         cargarRelevamientos()
 
-        binding.buttonCompartirWhatsapp.setOnClickListener {
-            compartirUltimoRelevamiento()
-        }
-
         val mostrarMensaje = arguments?.getBoolean("mostrarGuardando", false) ?: false
         if (mostrarMensaje) {
             mostrarMensajeGuardando()
@@ -87,18 +92,98 @@ class FirstFragment : Fragment() {
         }
     }
 
-    private fun compartirUltimoRelevamiento() {
-        val files = requireContext().filesDir.listFiles { _, name ->
-            name.startsWith("relevamiento_") && name.endsWith(".xml")
-        }?.sortedByDescending { it.lastModified() }
+    private fun showCredentialsDialog(onSuccess: (String, String) -> Unit) {
+        val prefs = requireContext().getSharedPreferences("smb_prefs", android.content.Context.MODE_PRIVATE)
+        val savedUser = prefs.getString("smb_user", "")
+        val savedPass = prefs.getString("smb_pass", "")
 
-        if (files != null && files.isNotEmpty()) {
-            compartirArchivo(files[0])
-        } else {
-            AlertDialog.Builder(requireContext())
-                .setMessage("No hay estudios para compartir")
-                .setPositiveButton("Aceptar", null)
-                .show()
+        val dialogView = layoutInflater.inflate(R.layout.dialog_smb_credentials, null)
+        val etUser = dialogView.findViewById<TextInputEditText>(R.id.edit_smb_user)
+        val etPass = dialogView.findViewById<TextInputEditText>(R.id.edit_smb_password)
+        val cbRemember = dialogView.findViewById<CheckBox>(R.id.checkbox_remember_credentials)
+
+        etUser.setText(savedUser)
+        etPass.setText(savedPass)
+
+        AlertDialog.Builder(requireContext())
+            .setView(dialogView)
+            .setPositiveButton("Enviar") { _, _ ->
+                val user = etUser.text.toString()
+                val pass = etPass.text.toString()
+
+                if (cbRemember.isChecked) {
+                    prefs.edit().putString("smb_user", user).putString("smb_pass", pass).apply()
+                } else {
+                    prefs.edit().remove("smb_user").remove("smb_pass").apply()
+                }
+
+                onSuccess(user, pass)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun enviarAServidorSMB(file: File, user: String, pass: String, forceOverwrite: Boolean = false) {
+        val folderUrl = "smb://192.168.100.102/ArchivoProcesos/Data_App_tomaTiempos_v1/Receptor_estudios_xml/"
+        
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                // Configuración para SMB2/3 (requerido por Windows modernos)
+                val props = Properties()
+                props.setProperty("jcifs.smb.client.minVersion", "SMB202")
+                props.setProperty("jcifs.smb.client.maxVersion", "SMB311")
+                props.setProperty("jcifs.resolveOrder", "DNS,BCAST")
+                
+                val config = PropertyConfiguration(props)
+                val baseContext = BaseContext(config)
+                
+                // Usar las credenciales proporcionadas
+                val auth = NtlmPasswordAuthenticator(null, user, pass)
+                val context = baseContext.withCredentials(auth)
+
+                var finalFileName = file.name
+                var targetSmbUrl = folderUrl + finalFileName
+                
+                if (!forceOverwrite) {
+                    // Si el archivo ya existe y NO estamos forzando sobreescritura, añadir sufijo (1), (2), etc.
+                    var count = 1
+                    val baseName = if (finalFileName.contains(".")) finalFileName.substringBeforeLast(".") else finalFileName
+                    val extension = if (finalFileName.contains(".")) "." + finalFileName.substringAfterLast(".") else ""
+
+                    while (SmbFile(targetSmbUrl, context).exists()) {
+                        finalFileName = "$baseName($count)$extension"
+                        targetSmbUrl = folderUrl + finalFileName
+                        count++
+                    }
+                }
+
+                SmbFile(targetSmbUrl, context).use { smbFile ->
+                    smbFile.outputStream.use { output ->
+                        file.inputStream().use { input ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+                
+                // Marcar como enviado en SharedPreferences
+                val sentPrefs = requireContext().getSharedPreferences("sent_studies_prefs", android.content.Context.MODE_PRIVATE)
+                sentPrefs.edit().putBoolean(file.name, true).apply()
+                
+                withContext(Dispatchers.Main) {
+                    val msg = if (forceOverwrite) "Archivo sobreescrito con éxito en la red" 
+                             else "Archivo enviado con éxito a la red como: $finalFileName"
+                    Toast.makeText(requireContext(), msg, Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    AlertDialog.Builder(requireContext())
+                        .setTitle("Error de Red")
+                        .setMessage("No se pudo enviar el archivo a: \\\\192.168.100.102\\ArchivoProcesos\\Data_App_tomaTiempos_v1\\Receptor_estudios_xml\n\nError: ${e.localizedMessage}\n\nAsegúrese de estar conectado a la red local y que las credenciales sean correctas.")
+                        .setPositiveButton("Aceptar", null)
+                        .show()
+                }
+            }
         }
     }
 
@@ -133,7 +218,7 @@ class FirstFragment : Fragment() {
         binding.containerRelevamientos.removeAllViews()
 
         val files = requireContext().filesDir.listFiles { _, name -> 
-            name.startsWith("relevamiento_") && name.endsWith(".xml") 
+            name.startsWith("relev_") && name.endsWith(".xml") 
         } ?: return
 
         for (file in files) {
@@ -182,7 +267,25 @@ class FirstFragment : Fragment() {
                 }
 
                 btnCompartir.setOnClickListener {
-                    compartirArchivo(file)
+                    val sentPrefs = requireContext().getSharedPreferences("sent_studies_prefs", android.content.Context.MODE_PRIVATE)
+                    val alreadySent = sentPrefs.getBoolean(file.name, false)
+
+                    if (alreadySent) {
+                        AlertDialog.Builder(requireContext())
+                            .setTitle("Aviso de Reenvío")
+                            .setMessage("ATENCION: está a punto de sobreescribir el estudio en la base de datos, ¿está seguro que desea hacerlo?")
+                            .setPositiveButton("Sí, sobreescribir") { _, _ ->
+                                showCredentialsDialog { user, pass ->
+                                    enviarAServidorSMB(file, user, pass, true)
+                                }
+                            }
+                            .setNegativeButton("No", null)
+                            .show()
+                    } else {
+                        showCredentialsDialog { user, pass ->
+                            enviarAServidorSMB(file, user, pass, false)
+                        }
+                    }
                 }
 
                 var clicks = 0
@@ -341,7 +444,7 @@ class FirstFragment : Fragment() {
             }
 
             // Guardar cambios en el archivo (posiblemente nuevo nombre)
-            val newFileName = "relevamiento_${trimCodigo}_${trimPieza}_${trimFecha.replace("/", "-")}.xml"
+            val newFileName = "relev_${trimCodigo}_${trimPieza}_${trimFecha.replace("/", "-")}.xml"
             val newFile = File(requireContext().filesDir, newFileName)
 
             val transformerFactory = TransformerFactory.newInstance()
