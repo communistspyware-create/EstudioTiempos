@@ -4,6 +4,7 @@
     <!-- Strings used for fragments for navigation -->
     <string name="title_estudio_tiempos">Estudio de tiempos v1.0</string>
     <string name="button_nuevo_estudio">Nuevo estudio</string>
+    <string name="button_importar_estudio">Importar estudio</string>
     <string name="first_fragment_label">Inicio</string>
     <string name="second_fragment_label">Nuevo estudio de tiempo</string>
     <string name="label_sector">Sector</string>

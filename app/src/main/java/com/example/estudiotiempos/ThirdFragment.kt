@@ -178,7 +178,7 @@ class ThirdFragment : Fragment() {
         val experiencia = arguments?.getString("experiencia") ?: ""
         val analista = arguments?.getString("analista") ?: ""
 
-        val fileName = "relev_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
+        val fileName = "${codigo}_${operacion}_${fecha.replace("/", "-")}.xml"
         val file = File(requireContext().filesDir, fileName)
 
         val xmlContent = StringBuilder()
@@ -244,13 +244,16 @@ class ThirdFragment : Fragment() {
 
     private fun cargarDetallesRelevamiento() {
         val codigo = arguments?.getString("codigo") ?: ""
-        val pieza = arguments?.getString("pieza") ?: ""
+        val operacion = arguments?.getString("operacion") ?: ""
         val fecha = arguments?.getString("fecha") ?: ""
         
-        val fileName = "relev_${codigo}_${pieza}_${fecha.replace("/", "-")}.xml"
+        val fileName = "${codigo}_${operacion}_${fecha.replace("/", "-")}.xml"
         val file = File(requireContext().filesDir, fileName)
         
         if (!file.exists()) return
+
+        binding.containerElementos.removeAllViews()
+        elementoCount = 0
 
         try {
             val dbFactory = DocumentBuilderFactory.newInstance()
@@ -411,8 +414,8 @@ class ThirdFragment : Fragment() {
 
     private fun dispatchTakeVideoIntent(ivVideo: ImageView) {
         val codigo = arguments?.getString("codigo") ?: "COD"
-        val pieza = arguments?.getString("pieza") ?: "PIEZA"
-        val fileName = "${codigo}${pieza}".replace(" ", "_")
+        val operacion = arguments?.getString("operacion") ?: "OPERACION"
+        val fileName = "${codigo}${operacion}".replace(" ", "_")
 
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, fileName)

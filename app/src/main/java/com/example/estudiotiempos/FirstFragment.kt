@@ -19,6 +19,7 @@ import android.content.Intent
 import org.w3c.dom.Element
 import android.os.Handler
 import android.os.Looper
+import android.widget.Filter
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.CheckBox
@@ -65,6 +66,12 @@ class FirstFragment : Fragment() {
 
         binding.buttonNuevoEstudio.setOnClickListener {
             findNavController().navigate(R.id.action_FirstFragment_to_SecondFragment)
+        }
+
+        binding.buttonImportarEstudio.setOnClickListener {
+            showCredentialsDialog { user, pass ->
+                listarArchivosSMB(user, pass)
+            }
         }
 
         cargarRelevamientos()
@@ -128,7 +135,6 @@ class FirstFragment : Fragment() {
         
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                // Configuración para SMB2/3 (requerido por Windows modernos)
                 val props = Properties()
                 props.setProperty("jcifs.smb.client.minVersion", "SMB202")
                 props.setProperty("jcifs.smb.client.maxVersion", "SMB311")
@@ -136,28 +142,24 @@ class FirstFragment : Fragment() {
                 
                 val config = PropertyConfiguration(props)
                 val baseContext = BaseContext(config)
-                
-                // Usar las credenciales proporcionadas
                 val auth = NtlmPasswordAuthenticator(null, user, pass)
                 val context = baseContext.withCredentials(auth)
 
+                val parentFolder = SmbFile(folderUrl, context)
                 var finalFileName = file.name
-                var targetSmbUrl = folderUrl + finalFileName
                 
                 if (!forceOverwrite) {
-                    // Si el archivo ya existe y NO estamos forzando sobreescritura, añadir sufijo (1), (2), etc.
                     var count = 1
                     val baseName = if (finalFileName.contains(".")) finalFileName.substringBeforeLast(".") else finalFileName
                     val extension = if (finalFileName.contains(".")) "." + finalFileName.substringAfterLast(".") else ""
 
-                    while (SmbFile(targetSmbUrl, context).exists()) {
+                    while (SmbFile(parentFolder, finalFileName).exists()) {
                         finalFileName = "$baseName($count)$extension"
-                        targetSmbUrl = folderUrl + finalFileName
                         count++
                     }
                 }
 
-                SmbFile(targetSmbUrl, context).use { smbFile ->
+                SmbFile(parentFolder, finalFileName).use { smbFile ->
                     smbFile.outputStream.use { output ->
                         file.inputStream().use { input ->
                             input.copyTo(output)
@@ -165,7 +167,6 @@ class FirstFragment : Fragment() {
                     }
                 }
                 
-                // Marcar como enviado en SharedPreferences
                 val sentPrefs = requireContext().getSharedPreferences("sent_studies_prefs", android.content.Context.MODE_PRIVATE)
                 sentPrefs.edit().putBoolean(file.name, true).apply()
                 
@@ -218,7 +219,7 @@ class FirstFragment : Fragment() {
         binding.containerRelevamientos.removeAllViews()
 
         val files = requireContext().filesDir.listFiles { _, name -> 
-            name.startsWith("relev_") && name.endsWith(".xml") 
+            name.endsWith(".xml") 
         } ?: return
 
         for (file in files) {
@@ -402,8 +403,10 @@ class FirstFragment : Fragment() {
     ) {
         try {
             val trimCodigo = newCodigo.trim()
-            val trimPieza = newPieza.trim()
+            val trimOperacion= newOperacion.trim()
             val trimFecha = newFecha.trim()
+            val trimPieza= newPieza.trim()
+
 
             val dbFactory = DocumentBuilderFactory.newInstance()
             val dBuilder = dbFactory.newDocumentBuilder()
@@ -444,7 +447,7 @@ class FirstFragment : Fragment() {
             }
 
             // Guardar cambios en el archivo (posiblemente nuevo nombre)
-            val newFileName = "relev_${trimCodigo}_${trimPieza}_${trimFecha.replace("/", "-")}.xml"
+            val newFileName = "${trimCodigo}_${trimOperacion}_${trimFecha.replace("/", "-")}.xml"
             val newFile = File(requireContext().filesDir, newFileName)
 
             val transformerFactory = TransformerFactory.newInstance()
@@ -475,6 +478,126 @@ class FirstFragment : Fragment() {
             }
             .setNegativeButton(R.string.btn_cancelar, null)
             .show()
+    }
+
+    private fun listarArchivosSMB(user: String, pass: String) {
+        val folderUrl = "smb://192.168.100.102/ArchivoProcesos/Data_App_tomaTiempos_v1/Receptor_estudios_xml/"
+        
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val props = Properties()
+                props.setProperty("jcifs.smb.client.minVersion", "SMB202")
+                props.setProperty("jcifs.smb.client.maxVersion", "SMB311")
+                props.setProperty("jcifs.resolveOrder", "DNS,BCAST")
+                
+                val config = PropertyConfiguration(props)
+                val baseContext = BaseContext(config)
+                val auth = NtlmPasswordAuthenticator(null, user, pass)
+                val context = baseContext.withCredentials(auth)
+
+                val folder = SmbFile(folderUrl, context)
+                val xmlFiles = folder.listFiles { _, name -> name.lowercase().endsWith(".xml") }
+                val fileNames = xmlFiles.map { it.name }
+
+                withContext(Dispatchers.Main) {
+                    if (fileNames.isEmpty()) {
+                        Toast.makeText(requireContext(), "No se encontraron estudios en la red", Toast.LENGTH_SHORT).show()
+                    } else {
+                        showImportDialog(fileNames, user, pass)
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(requireContext(), "Error al conectar con la red: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun showImportDialog(fileNames: List<String>, user: String, pass: String) {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_importar_estudio, null)
+        val autoComplete = dialogView.findViewById<AutoCompleteTextView>(R.id.autoComplete_estudios_red)
+        
+        // Adaptador personalizado para buscar coincidencia en cualquier parte del nombre (contains)
+        val adapter = object : ArrayAdapter<String>(requireContext(), android.R.layout.simple_dropdown_item_1line, fileNames.toMutableList()) {
+            override fun getFilter(): Filter {
+                return object : Filter() {
+                    override fun performFiltering(constraint: CharSequence?): FilterResults {
+                        val results = FilterResults()
+                        val suggestions = if (constraint == null || constraint.isEmpty()) {
+                            fileNames
+                        } else {
+                            val filterPattern = constraint.toString().lowercase().trim()
+                            fileNames.filter { it.lowercase().contains(filterPattern) }
+                        }
+                        results.values = suggestions
+                        results.count = suggestions.size
+                        return results
+                    }
+
+                    @Suppress("UNCHECKED_CAST")
+                    override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                        clear()
+                        if (results != null && results.count > 0) {
+                            addAll(results.values as List<String>)
+                        }
+                        notifyDataSetChanged()
+                    }
+                }
+            }
+        }
+        
+        autoComplete.setAdapter(adapter)
+        autoComplete.threshold = 1
+
+        AlertDialog.Builder(requireContext())
+            .setView(dialogView)
+            .setPositiveButton("Importar") { _, _ ->
+                val selectedFile = autoComplete.text.toString()
+                if (selectedFile.isNotEmpty()) {
+                    descargarArchivoSMB(selectedFile, user, pass)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun descargarArchivoSMB(fileName: String, user: String, pass: String) {
+        val folderUrl = "smb://192.168.100.102/ArchivoProcesos/Data_App_tomaTiempos_v1/Receptor_estudios_xml/"
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val props = Properties()
+                props.setProperty("jcifs.smb.client.minVersion", "SMB202")
+                props.setProperty("jcifs.smb.client.maxVersion", "SMB311")
+                
+                val config = PropertyConfiguration(props)
+                val baseContext = BaseContext(config)
+                val auth = NtlmPasswordAuthenticator(null, user, pass)
+                val context = baseContext.withCredentials(auth)
+
+                val parentFolder = SmbFile(folderUrl, context)
+                val smbFile = SmbFile(parentFolder, fileName)
+                val localFile = File(requireContext().filesDir, fileName)
+
+                smbFile.inputStream.use { input ->
+                    localFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(requireContext(), "Estudio importado con éxito", Toast.LENGTH_SHORT).show()
+                    cargarRelevamientos()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(requireContext(), "Error al importar: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     override fun onDestroyView() {
